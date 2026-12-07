@@ -7,19 +7,26 @@ import sys
 import argparse
 import pandas as pd
 
+
 def splash_screen():
-    print('\n*********************************************************************')
-    print('*Fine-mapped Locus Assesment Model of Effector geneS (FLAMES)')
-    print('* Version 1.1.2')
-    print('* (C) 2023 Marijn Schipper')
-    print('*********************************************************************')
+    print("\n*********************************************************************")
+    print("*Fine-mapped Locus Assesment Model of Effector geneS (FLAMES)")
+    print("* Version 1.1.2")
+    print("* (C) 2023 Marijn Schipper")
+    print("*********************************************************************")
     print()
 
 
 def functional_annotation(args):
     parser = argparse.ArgumentParser(description="Annotate finemapped loci")
     parser.add_argument("-c", "--credsets_file", help="File containing credible set")
-    parser.add_argument("-o", "--outdir", help="Output directory, if not specifying output filenames in an indexfile", required=False, default = None)
+    parser.add_argument(
+        "-o",
+        "--outdir",
+        help="Output directory, if not specifying output filenames in an indexfile",
+        required=False,
+        default=None,
+    )
     parser.add_argument(
         "-l",
         "--GenomicRiskLoci",
@@ -59,7 +66,7 @@ def functional_annotation(args):
         "-tp",
         "--true_positives",
         help="Path to the file that describes the true positive genes in each locus",
-        default = False
+        default=False,
     )
     parser.add_argument(
         "-id",
@@ -106,7 +113,13 @@ def functional_annotation(args):
         help="path to a local LiftOver chain file (e.g. hg38ToHg19.over.chain.gz) for offline liftover when using GRCh38 input",
         default=False,
     )
-    parser.add_argument('-c95', '--credset_95', help='Input "FALSE" to not subset to 0.95 credible set', required=False, default=True)
+    parser.add_argument(
+        "-c95",
+        "--credset_95",
+        help='Input "FALSE" to not subset to 0.95 credible set',
+        required=False,
+        default=True,
+    )
     args = parser.parse_args(args)
     # At least one of the arguments is required
     if not (args.indexfile or args.credsets_file):
@@ -118,7 +131,10 @@ def functional_annotation(args):
             parser.error(
                 f"The indexfile {args.indexfile} does not exist or is not a file."
             )
-        elif args.outdir == None and not 'Annotfiles' in open(args.indexfile).readlines()[0]:
+        elif (
+            args.outdir == None
+            and not "Annotfiles" in open(args.indexfile).readlines()[0]
+        ):
             parser.error(
                 "When using an indexfile, an output directory must be specified or the column annotfiles must exist."
             )
@@ -145,6 +161,7 @@ def functional_annotation(args):
         args.chain_file,
     )
     return
+
 
 def optimize_FLAMES(args):
     parser = argparse.ArgumentParser(
@@ -186,7 +203,12 @@ def FLAMES(args):
         help="File containing the paths of all the inputfiles, or directory containing annotated files with annotated_ in the filename",
         required=False,
     )
-    parser.add_argument('-id', '--indexfile', help='Tab/space delim. file containing the annotated loci input files under the column name Annotfiles ', required=False)
+    parser.add_argument(
+        "-id",
+        "--indexfile",
+        help="Tab/space delim. file containing the annotated loci input files under the column name Annotfiles ",
+        required=False,
+    )
     parser.add_argument("-o", "--outdir", help="Output directory", required=True)
     parser.add_argument(
         "-f",
@@ -226,8 +248,10 @@ def FLAMES(args):
                     index_df = index_df[index_df["annotation_success"] == True]
                     n_skipped = n_total - len(index_df)
                     if n_skipped > 0:
-                        print(f"Skipping {n_skipped} loci where annotation was not successful")
-                inputfiles = list(index_df['Annotfiles'])
+                        print(
+                            f"Skipping {n_skipped} loci where annotation was not successful"
+                        )
+                inputfiles = list(index_df["Annotfiles"])
             except Exception as e:
                 raise Exception(f"Indexfile not found or not in the right format: {e}")
         else:
@@ -255,7 +279,9 @@ def run_MAGMA_tisue_type(args):
 def main():
     splash_screen()
     if len(sys.argv) < 2:
-        raise Exception("State FLAMES function like so: python FLAMES.py annotate/FLAMES [args...]")
+        raise Exception(
+            "State FLAMES function like so: python FLAMES.py annotate/FLAMES [args...]"
+        )
     command = sys.argv[1]
     args = sys.argv[2:]
     if command == "annotate":
