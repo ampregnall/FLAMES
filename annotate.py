@@ -13,6 +13,7 @@ from pyliftover import LiftOver
 
 import Query_api
 from flames.liftover import liftover_df
+from flames.variant_annotations import VariantAnnotations
 
 # disable pandas helper messages
 pd.options.mode.chained_assignment = None  # default='warn'
@@ -569,6 +570,15 @@ def cmd_VEP(creds, genes, prob_col, build, VEP_path, VEP_cache, outdir):
     return genes
 
 
+# Add up the CADD scores of the variants within each gene
+def add_CADD_per_gene(creds, genes, prob_col):
+    matrix = create_positional_mapping_matrix(genes, creds)
+    creds["CADD_weighted"] = creds["CADD"] * creds[prob_col]
+    genes["CADD_sum"] = np.dot(matrix, creds["CADD_weighted"])
+    max_values = np.nanmax(np.where(matrix, creds["CADD_weighted"], 0), axis=1)
+    genes["CADD_max"] = max_values
+
+
 # Get the CADD scores within each gene in the locus
 def get_CADD(creds, genes, prob_col, build):
     creds["CADD"] = creds.apply(
@@ -577,11 +587,7 @@ def get_CADD(creds, genes, prob_col, build):
         ),
         axis=1,
     )
-    matrix = create_positional_mapping_matrix(genes, creds)
-    creds["CADD_weighted"] = creds["CADD"] * creds[prob_col]
-    genes["CADD_sum"] = np.dot(matrix, creds["CADD_weighted"])
-    max_values = np.nanmax(np.where(matrix, creds["CADD_weighted"], 0), axis=1)
-    genes["CADD_max"] = max_values
+    add_CADD_per_gene(creds, genes, prob_col)
     return genes
 
 
@@ -614,11 +620,7 @@ def get_CADD_cmd(creds, genes, prob_col, CADD_path, tabix_path):
         ),
         axis=1,
     )
-    matrix = create_positional_mapping_matrix(genes, creds)
-    creds["CADD_weighted"] = creds["CADD"] * creds[prob_col]
-    genes["CADD_sum"] = np.dot(matrix, creds["CADD_weighted"])
-    max_values = np.nanmax(np.where(matrix, creds["CADD_weighted"], 0), axis=1)
-    genes["CADD_max"] = max_values
+    add_CADD_per_gene(creds, genes, prob_col)
 
 
 # Get the Jung HiC interaction scores for each gene in the locus
@@ -919,6 +921,7 @@ def annotate_credset(
     magma=False,
     trainset=False,
     filter=750000,
+    variant_annotations=None,
 ):
     genes = get_TSS_distances(creds, genes, prob_col, build)
     if trainset and not check_dist_to_causal(genes, dist=750000):
@@ -928,7 +931,9 @@ def annotate_credset(
         print("\nNo genes after filtering SNPs on distance, exiting\n")
         return genes
     start_time = time.time()
-    if cmd_vep == False:
+    if variant_annotations is not None:
+        genes = variant_annotations.add_VEP_and_CADD(creds, genes, prob_col, fname)
+    elif cmd_vep == False:
         genes = get_VEP(creds, genes, prob_col, build)
         if len(genes) == 0:
             print("\nError in querying VEP, exiting\n")
@@ -943,7 +948,9 @@ def annotate_credset(
     if type(genes) == str:
         print("\nError in querying VEP, exiting\n")
         return genes
-    if CADD_file == False or tabix == False:
+    if variant_annotations is not None:
+        add_CADD_per_gene(creds, genes, prob_col)
+    elif CADD_file == False or tabix == False:
         genes = get_CADD(creds, genes, prob_col, build)
         if len(genes) == 0:
             print(
@@ -1084,6 +1091,12 @@ def create_locus_metadata(genes, creds, prob_col):
     return genes
 
 
+# The name of a locus's annotation file
+def annotated_name(credset):
+    path, _locno, outfile = credset
+    return os.path.basename(outfile or f"FLAMES_annotated_{os.path.basename(path)}")
+
+
 # Process entire locus
 def full_annotation_of_credset(
     path_to_credset,
@@ -1105,6 +1118,7 @@ def full_annotation_of_credset(
     tabix=False,
     CADD_file=False,
     c95=True,
+    variant_annotations=None,
 ):
     locno = path_to_credset[1]
     try:
@@ -1172,6 +1186,7 @@ def full_annotation_of_credset(
             magma=magma_scores,
             trainset=False,
             filter=filter,
+            variant_annotations=variant_annotations,
         )
         if type(genes) == str:
             print(
@@ -1254,6 +1269,7 @@ def main(
     CADD_file=False,
     c95=True,
     chain_file=False,
+    variant_annotations=None,
 ):
     # Path for annotation files
     Ann_path = os.path.normpath(Annotation_dir)
@@ -1276,6 +1292,8 @@ def main(
             lo = LiftOver(chain_file)
         else:
             lo = LiftOver("hg38", "hg19")
+    if variant_annotations:
+        variant_annotations = VariantAnnotations(variant_annotations)
     GRL_check = "absent"
     # Load GenomicRiskLoci
     if loci != False and loci != None:
@@ -1322,6 +1340,7 @@ def main(
                     tabix,
                     CADD_file,
                     c95,
+                    variant_annotations,
                 )
             )
     else:
@@ -1357,6 +1376,7 @@ def main(
                 tabix,
                 CADD_file,
                 c95,
+                variant_annotations,
             )
         )
     print("Starting annotation:")
@@ -1366,6 +1386,17 @@ def main(
     if credsets is not None:
         credsets["annotation_success"] = [r[0] for r in results]
         credsets["annotation_failure_reason"] = [r[1] for r in results]
+        if variant_annotations:
+            # These are empty for loci that failed before this step
+            counts = pd.DataFrame(
+                [
+                    variant_annotations.counts.get(annotated_name(i[0]), {})
+                    for i in infiles
+                ],
+                columns=["n_variants", "n_not_annotated", "n_without_CADD"],
+                dtype="Int64",
+            )
+            credsets[counts.columns] = counts.to_numpy()
         credsets.to_csv(index_file, sep="\t", index=False)
         n_success = sum(r[0] for r in results)
         print(
@@ -1377,6 +1408,8 @@ def main(
             ]
             print("Failed loci:")
             print(failed.to_string(index=False))
+    if variant_annotations:
+        variant_annotations.log_summary()
 
 
 if __name__ == "__main__":

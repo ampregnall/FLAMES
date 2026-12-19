@@ -176,6 +176,18 @@ Please use the --cmd-vep and --vep-cache to use the cmd line version of VEP for 
 --cmd-vep should be the command to run the vep application \
 --vep-cache should point to the local vep cahche
 
+**Using VEP and CADD results that you already have (fastest):**
+Run VEP once on all of your credible set variants, then give FLAMES the output with `--variant_annotations`. FLAMES then makes no API calls. Use the variant IDs `chr:pos:ref:alt` in VEP's input, put the reference allele first, and don't use `--pick`, because FLAMES needs the consequences for every gene:
+```
+vep --input_file credset_variants.vcf --format vcf --output_file variants.tab --tab \
+  --cache --offline --dir {VEP_CACHE} --assembly GRCh38 --safe \
+  --plugin CADD,snv={CADD_FOLDER}/whole_genome_SNVs.tsv.gz \
+  --fields "Uploaded_variation,Gene,IMPACT,CADD_PHRED"
+
+python FLAMES.py annotate --variant_annotations variants.tab --build GRCh38 ...
+```
+If a variant isn't in the file, its locus is still annotated, but the variant doesn't count towards VEP or CADD. FLAMES logs these variants for each locus, and adds the counts to the index file as `n_variants`, `n_not_annotated` and `n_without_CADD`. It only stops if no variant matches at all. Use CADD v1.6, which is the version that the API calls use.
+
 CADD scores can by extracted locally by downloading tabixed CADD scores.\
 -t should point to your tabix installation \
 -cf should point to a tabixed CADD file

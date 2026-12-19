@@ -5,6 +5,7 @@ from FLAMES_scoring import main as FLAMES_scoring
 import os
 import sys
 import argparse
+import logging
 import pandas as pd
 
 
@@ -114,6 +115,12 @@ def functional_annotation(args):
         default=False,
     )
     parser.add_argument(
+        "-va",
+        "--variant_annotations",
+        help="path to VEP --tab output for the credible set variants, with the fields Uploaded_variation (chr:pos:ref:alt), Gene, IMPACT and CADD_PHRED. FLAMES then makes no VEP or CADD API calls",
+        default=None,
+    )
+    parser.add_argument(
         "-c95",
         "--credset_95",
         help='Input "FALSE" to not subset to 0.95 credible set',
@@ -121,6 +128,10 @@ def functional_annotation(args):
         default=True,
     )
     args = parser.parse_args(args)
+    if args.variant_annotations and (args.cmd_vep or args.CADD_file):
+        parser.error(
+            "--variant_annotations can't be used with --cmd_vep or --CADD_file."
+        )
     # At least one of the arguments is required
     if not (args.indexfile or args.credsets_file):
         parser.error("At least one of --credsets_file or --indexfile is required.")
@@ -159,6 +170,7 @@ def functional_annotation(args):
         args.CADD_file,
         args.credset_95,
         args.chain_file,
+        args.variant_annotations,
     )
     return
 
@@ -277,6 +289,9 @@ def run_MAGMA_tisue_type(args):
 
 
 def main():
+    logging.basicConfig(
+        level=logging.INFO, format="%(levelname)s: %(message)s", stream=sys.stdout
+    )
     splash_screen()
     if len(sys.argv) < 2:
         raise Exception(
