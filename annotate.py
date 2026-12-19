@@ -1,16 +1,19 @@
 #!/usr/bin/env python3
 # import modules
-import pandas as pd
-
 import os
-from pyliftover import LiftOver
-import numpy as np
-from sys import argv
-import sys
-import time
-import Query_api
 import subprocess
+import sys
 import tempfile
+import time
+from sys import argv
+
+import numpy as np
+import pandas as pd
+from pyliftover import LiftOver
+
+import Query_api
+from flames.liftover import liftover_df
+from flames.variant_annotations import VariantAnnotations
 
 # disable pandas helper messages
 pd.options.mode.chained_assignment = None  # default='warn'
@@ -49,7 +52,7 @@ def runtime(func):
 
 # Annotate a credible set based on variant position within annotation range
 def create_positional_mapping_matrix(df1, df2, colnames=["start", "end"], chr=False):
-    if not chr == False:
+    if chr != False:
         if chr == "X":
             chr = 23
         df1 = df1[df1["chr"] == chr]
@@ -63,30 +66,6 @@ def create_positional_mapping_matrix(df1, df2, colnames=["start", "end"], chr=Fa
     positions = df2[poscol].values.reshape(1, -1)
     matches = np.logical_and(starts <= positions, ends >= positions)
     return matches
-
-
-def liftover_row(chrom, pos, lo):
-    newpos = lo.convert_coordinate(f"chr{chrom}", int(pos))
-    try:
-        newpos = newpos[0][1]
-    except:
-        newpos = np.nan
-        print(f"\nUnable to liftover position: {chrom}:{pos}\n")
-    return newpos
-
-
-# Fuction to liftover a pandas column of genomic locations to different build
-def liftover_df(lo, df, incols, outcol):
-    df[outcol[0]] = df.apply(
-        lambda row: liftover_row(f"{row[incols[0]]}", int(row[incols[1]]), lo),
-        axis=1,
-    )
-    df = df.dropna(subset=[outcol[0]])
-    if len(df) == 0:
-        print("\nNo variants in credible set could be lifted over\n")
-        return None
-    df = df.reset_index(drop=True)
-    return df
 
 
 ### Functions for annotation of credible sets
@@ -135,7 +114,7 @@ def Genes_in_locus_bp_based(locus_no, GenomicRiskLoci, baseline_genes, lo=None):
     if chrom == "X":
         chrom = "23"
     # liftover to GRCh37 if build is GRCh38, retry slightly larger windows if a coordinate fails to convert
-    if not lo == False:
+    if lo != False:
         converted = False
         i = 0
         while not converted:
@@ -229,11 +208,11 @@ def create_relevance_dict(magma_scores):
     )
     threshold = 0.05 / len(magma_scores["score"])
     magma_scores["score"] = magma_scores.apply(
-        lambda row: row["score"] * 0.5
-        if row["P"] > 0.05
-        else row["score"] * 2
-        if row["P"] <= threshold
-        else row["score"],
+        lambda row: (
+            row["score"] * 0.5
+            if row["P"] > 0.05
+            else row["score"] * 2 if row["P"] <= threshold else row["score"]
+        ),
         axis=1,
     )
     magma_scores["VARIABLE"] = magma_scores["VARIABLE"].str.slice(stop=27)
@@ -496,8 +475,8 @@ def get_VEP(creds, genes, prob_col, build):
     vep_df = pd.DataFrame()
     vep_df["ensg"] = found_genes
     vep_df["consequence"] = consequences
-    vep_df['variant'] = vars  
-    vep_df = vep_df.groupby(["ensg", "variant"])["consequence"].max().reset_index()  
+    vep_df["variant"] = vars
+    vep_df = vep_df.groupby(["ensg", "variant"])["consequence"].max().reset_index()
     vep_df["VEP_max"] = vep_df.groupby("ensg")["consequence"].transform("max")
     vep_df["VEP_sum"] = vep_df.groupby("ensg")["consequence"].transform("sum")
     vep_df = vep_df[["ensg", "VEP_sum", "VEP_max"]]
@@ -508,7 +487,11 @@ def get_VEP(creds, genes, prob_col, build):
 
 # run vep in environment
 def run_vep_within_environment(
-    input_file, output_file, vep_path, vep_cache, build,
+    input_file,
+    output_file,
+    vep_path,
+    vep_cache,
+    build,
 ):
     if build.upper() == "GRCH38" or build.upper() == "HG38":
         build = "GRCh38"
@@ -516,12 +499,9 @@ def run_vep_within_environment(
         build = "GRCh37"
     vep_command = f"{vep_path} -i {input_file} -o {output_file} --cache {vep_cache} --assembly {build} --offline --force_overwrite"
     subprocess.run(vep_command, shell=True, check=True)
-    return
 
 
-def cmd_VEP(
-    creds, genes, prob_col, build, VEP_path, VEP_cache, outdir
-):
+def cmd_VEP(creds, genes, prob_col, build, VEP_path, VEP_cache, outdir):
     tmpname = tempfile.mktemp()
     tmp_file_path = os.path.join(f"{tmpname}.vcf")
     output_file_path = os.path.join(f"{tmpname}_output.vcf")
@@ -529,8 +509,7 @@ def cmd_VEP(
         os.makedirs(outdir)
     output_lines = creds.copy()
     output_lines = output_lines.sort_values(["chr", "pos"])
-    output_lines[['a1', 'a2']] = output_lines[['a1', 'a2']]
-
+    output_lines[["a1", "a2"]] = output_lines[["a1", "a2"]]
 
     output_lines = output_lines.apply(
         lambda row: [
@@ -547,14 +526,18 @@ def cmd_VEP(
         file.write("\n".join(output_lines))
 
     run_vep_within_environment(
-        tmp_file_path, output_file_path, VEP_path, VEP_cache, build,
+        tmp_file_path,
+        output_file_path,
+        VEP_path,
+        VEP_cache,
+        build,
     )
     data = []
     with open(output_file_path, "r") as file:
         for line in file:
             if not line.startswith("##"):
                 data.append(line.strip().split("\t"))
-    
+
     vep_df = pd.DataFrame(data[1:], columns=data[0])
     vep_df["Extra"] = vep_df["Extra"].str.extract(r"IMPACT=(\w+);")
     vep_df["Extra"] = vep_df["Extra"].fillna("None")
@@ -587,6 +570,15 @@ def cmd_VEP(
     return genes
 
 
+# Add up the CADD scores of the variants within each gene
+def add_CADD_per_gene(creds, genes, prob_col):
+    matrix = create_positional_mapping_matrix(genes, creds)
+    creds["CADD_weighted"] = creds["CADD"] * creds[prob_col]
+    genes["CADD_sum"] = np.dot(matrix, creds["CADD_weighted"])
+    max_values = np.nanmax(np.where(matrix, creds["CADD_weighted"], 0), axis=1)
+    genes["CADD_max"] = max_values
+
+
 # Get the CADD scores within each gene in the locus
 def get_CADD(creds, genes, prob_col, build):
     creds["CADD"] = creds.apply(
@@ -595,11 +587,7 @@ def get_CADD(creds, genes, prob_col, build):
         ),
         axis=1,
     )
-    matrix = create_positional_mapping_matrix(genes, creds)
-    creds["CADD_weighted"] = creds["CADD"] * creds[prob_col]
-    genes["CADD_sum"] = np.dot(matrix, creds["CADD_weighted"])
-    max_values = np.nanmax(np.where(matrix, creds["CADD_weighted"], 0), axis=1)
-    genes["CADD_max"] = max_values
+    add_CADD_per_gene(creds, genes, prob_col)
     return genes
 
 
@@ -632,12 +620,7 @@ def get_CADD_cmd(creds, genes, prob_col, CADD_path, tabix_path):
         ),
         axis=1,
     )
-    matrix = create_positional_mapping_matrix(genes, creds)
-    creds["CADD_weighted"] = creds["CADD"] * creds[prob_col]
-    genes["CADD_sum"] = np.dot(matrix, creds["CADD_weighted"])
-    max_values = np.nanmax(np.where(matrix, creds["CADD_weighted"], 0), axis=1)
-    genes["CADD_max"] = max_values
-    return
+    add_CADD_per_gene(creds, genes, prob_col)
 
 
 # Get the Jung HiC interaction scores for each gene in the locus
@@ -776,8 +759,8 @@ def get_CICERO(cicero, genes, creds, prob_col):
         )
         sums.append(matrix2.values.sum())
         maxs.append(matrix2.values.max())
-    genes[f"cicero_sum"] = sums
-    genes[f"cicero_max"] = maxs
+    genes["cicero_sum"] = sums
+    genes["cicero_max"] = maxs
     return genes
 
 
@@ -938,35 +921,41 @@ def annotate_credset(
     magma=False,
     trainset=False,
     filter=750000,
+    variant_annotations=None,
 ):
     genes = get_TSS_distances(creds, genes, prob_col, build)
-    if trainset:
-        if not check_dist_to_causal(genes, dist=750000):
-            exit("The true positive causal gene is too far from lead SNP for {fname}")
+    if trainset and not check_dist_to_causal(genes, dist=750000):
+        sys.exit("The true positive causal gene is too far from lead SNP for {fname}")
     genes = genes[genes["weighted_distance"] <= filter]
     if len(genes) == 0:
-        print(f"\nNo genes after filtering SNPs on distance, exiting\n")
+        print("\nNo genes after filtering SNPs on distance, exiting\n")
         return genes
     start_time = time.time()
-    if cmd_vep == False:
+    if variant_annotations is not None:
+        genes = variant_annotations.add_VEP_and_CADD(creds, genes, prob_col, fname)
+    elif cmd_vep == False:
         genes = get_VEP(creds, genes, prob_col, build)
         if len(genes) == 0:
             print("\nError in querying VEP, exiting\n")
             return genes
     else:
-        genes = cmd_VEP(
-            creds, genes, prob_col, build, cmd_vep, vep_cache, outdir
-        )
+        genes = cmd_VEP(creds, genes, prob_col, build, cmd_vep, vep_cache, outdir)
         if len(genes) == 0:
-            print("\nError in querying VEP, this could be due to the VEP API server. Please try again later or contact our GitHub, exiting\n")
+            print(
+                "\nError in querying VEP, this could be due to the VEP API server. Please try again later or contact our GitHub, exiting\n"
+            )
             return genes
     if type(genes) == str:
         print("\nError in querying VEP, exiting\n")
         return genes
-    if CADD_file == False or tabix == False:
+    if variant_annotations is not None:
+        add_CADD_per_gene(creds, genes, prob_col)
+    elif CADD_file == False or tabix == False:
         genes = get_CADD(creds, genes, prob_col, build)
         if len(genes) == 0:
-            print("\nError in querying CADD, this could be due to the VEP API server. Please try again later or contact our GitHub, exiting\n")
+            print(
+                "\nError in querying CADD, this could be due to the VEP API server. Please try again later or contact our GitHub, exiting\n"
+            )
             return genes
     else:
         get_CADD_cmd(creds, genes, prob_col, CADD_file, tabix)
@@ -1080,7 +1069,7 @@ def create_95perc_credset(creds, prob_col):
     sorted_data = creds.sort_values(prob_col)
     if sum(sorted_data[prob_col]) < 0.95:
         print("\nWARNING: The sum of the probabilities is less than 0.95")
-        return(creds)
+        return creds
     if sum(sorted_data[prob_col]) > 1.0:
         print("\nWARNING: The sum of the probabilities is greater than 1.0, rescaling")
         sorted_data[prob_col] = sorted_data[prob_col] / sum(sorted_data[prob_col])
@@ -1100,6 +1089,12 @@ def create_locus_metadata(genes, creds, prob_col):
     genes["genes_within_250kb"] = len(genes[genes["distance"] <= 250000])
     genes["Highest_PIP"] = creds[prob_col].max()
     return genes
+
+
+# The name of a locus's annotation file
+def annotated_name(credset):
+    path, _locno, outfile = credset
+    return os.path.basename(outfile or f"FLAMES_annotated_{os.path.basename(path)}")
 
 
 # Process entire locus
@@ -1122,7 +1117,8 @@ def full_annotation_of_credset(
     vep_cache=False,
     tabix=False,
     CADD_file=False,
-    c95=True
+    c95=True,
+    variant_annotations=None,
 ):
     locno = path_to_credset[1]
     try:
@@ -1143,13 +1139,17 @@ def full_annotation_of_credset(
         if os.path.exists(outfile):
             print(f"\nAnnotation file {outfile} already exists")
             return (True, "")
-        creds = pd.read_csv(path_to_credset, delim_whitespace=True, comment="#").dropna()
+        creds = pd.read_csv(
+            path_to_credset, delim_whitespace=True, comment="#"
+        ).dropna()
         if c95 == True:
             creds = create_95perc_credset(creds, prob_col)
-        creds[["chr", "pos", "a1", "a2"]] = creds[SNP_col].str.split(r"[:_]", expand=True)
+        creds[["chr", "pos", "a1", "a2"]] = creds[SNP_col].str.split(
+            r"[:_]", expand=True
+        )
         creds[["chr", "pos"]] = creds[["chr", "pos"]].astype(np.int32)
         if build == "GRCH38":
-            creds = liftover_df(lo, creds, ["chr", "pos"], ["pos_37"])
+            creds = liftover_df(creds, lo, "chr", "pos", "pos_37")
         if creds is None:
             print(f"\nNo variants in locus {locno} as read from {path_to_credset}")
             return (False, "all variants failed liftover")
@@ -1186,9 +1186,12 @@ def full_annotation_of_credset(
             magma=magma_scores,
             trainset=False,
             filter=filter,
+            variant_annotations=variant_annotations,
         )
         if type(genes) == str:
-            print(f"\n{outfile} was not created due to VEP server timeout. Please try again at a later time or set up command line vep")
+            print(
+                f"\n{outfile} was not created due to VEP server timeout. Please try again at a later time or set up command line vep"
+            )
             return (False, "VEP API timeout")
         if len(genes) == 0:
             print(f"\nNo genes remaining after annotation filters for locus {locno}")
@@ -1222,6 +1225,7 @@ def check_dist_to_causal(genes, trainset, dist=750000):
         return False
     return True
 
+
 def progress_bar(iterable, length=20):
     total = len(iterable)
     progress = 0
@@ -1234,10 +1238,13 @@ def progress_bar(iterable, length=20):
         progress_length = int(length * percentage)
         elapsed_time = time.time() - start_time
 
-        sys.stdout.write('\033[K')  # Clear the line
-        sys.stdout.write(f"\r[{'=' * progress_length}{' ' * (length - progress_length)}] {progress}/{total} ({percentage:.1%}) - Locus processed in: {elapsed_time:.2f}s")
+        sys.stdout.write("\033[K")  # Clear the line
+        sys.stdout.write(
+            f"\r[{'=' * progress_length}{' ' * (length - progress_length)}] {progress}/{total} ({percentage:.1%}) - Locus processed in: {elapsed_time:.2f}s"
+        )
         sys.stdout.flush()
-    sys.stdout.write('\n')
+    sys.stdout.write("\n")
+
 
 # Main fuction to call that will run the annotation for each credset
 @runtime
@@ -1262,6 +1269,7 @@ def main(
     CADD_file=False,
     c95=True,
     chain_file=False,
+    variant_annotations=None,
 ):
     # Path for annotation files
     Ann_path = os.path.normpath(Annotation_dir)
@@ -1284,6 +1292,8 @@ def main(
             lo = LiftOver(chain_file)
         else:
             lo = LiftOver("hg38", "hg19")
+    if variant_annotations:
+        variant_annotations = VariantAnnotations(variant_annotations)
     GRL_check = "absent"
     # Load GenomicRiskLoci
     if loci != False and loci != None:
@@ -1311,7 +1321,7 @@ def main(
                 locno = row["GenomicLocus"]
             infiles.append(
                 (
-                    (row["Filename"], row["GenomicLocus"],row["Annotfiles"]),
+                    (row["Filename"], row["GenomicLocus"], row["Annotfiles"]),
                     build,
                     GenomicRiskLoci,
                     Ann_path,
@@ -1329,7 +1339,8 @@ def main(
                     vep_cache,
                     tabix,
                     CADD_file,
-                    c95
+                    c95,
+                    variant_annotations,
                 )
             )
     else:
@@ -1365,23 +1376,40 @@ def main(
                 tabix,
                 CADD_file,
                 c95,
+                variant_annotations,
             )
         )
-    print('Starting annotation:')
+    print("Starting annotation:")
     results = []
     for infile in progress_bar(infiles):
         results.append(full_annotation_of_credset(*infile))
     if credsets is not None:
         credsets["annotation_success"] = [r[0] for r in results]
         credsets["annotation_failure_reason"] = [r[1] for r in results]
+        if variant_annotations:
+            # These are empty for loci that failed before this step
+            counts = pd.DataFrame(
+                [
+                    variant_annotations.counts.get(annotated_name(i[0]), {})
+                    for i in infiles
+                ],
+                columns=["n_variants", "n_not_annotated", "n_without_CADD"],
+                dtype="Int64",
+            )
+            credsets[counts.columns] = counts.to_numpy()
         credsets.to_csv(index_file, sep="\t", index=False)
         n_success = sum(r[0] for r in results)
-        print(f"Annotation complete: {n_success}/{len(results)} loci annotated successfully")
+        print(
+            f"Annotation complete: {n_success}/{len(results)} loci annotated successfully"
+        )
         if n_success < len(results):
-            failed = credsets[~credsets["annotation_success"]][["Filename", "annotation_failure_reason"]]
+            failed = credsets[~credsets["annotation_success"]][
+                ["Filename", "annotation_failure_reason"]
+            ]
             print("Failed loci:")
             print(failed.to_string(index=False))
-    return
+    if variant_annotations:
+        variant_annotations.log_summary()
 
 
 if __name__ == "__main__":
