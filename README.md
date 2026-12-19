@@ -186,7 +186,7 @@ vep --input_file credset_variants.vcf --format vcf --output_file variants.tab --
 
 python FLAMES.py annotate --variant_annotations variants.tab --build GRCh38 ...
 ```
-If a variant isn't in the file, its locus is still annotated, but the variant doesn't count towards VEP or CADD. FLAMES logs these variants for each locus, and adds the counts to the index file as `n_variants`, `n_not_annotated` and `n_without_CADD`. It only stops if no variant matches at all. Use CADD v1.6, which is the version that the API calls use.
+If a variant isn't in the file, its locus is still annotated, but the variant doesn't count towards VEP or CADD. FLAMES logs these variants for each locus, and adds the counts to the index file as `n_variants`, `n_not_annotated` and `n_without_CADD`. It only stops if no variant matches at all. The API calls use CADD v1.6, so use v1.6 to get the same scores. To compare your setup with the APIs, see [tests/api_comparison](tests/api_comparison/README.md).
 
 CADD scores can by extracted locally by downloading tabixed CADD scores.\
 -t should point to your tabix installation \
