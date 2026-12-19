@@ -237,7 +237,7 @@ packages:
 - pypi: ./
   name: flames
   version: 0.1.0
-  sha256: 08046f16a2aa539d4297195b1c48c7a3db5583660018bc634a67e3dd950451dd
+  sha256: 5be3a82e16511bc51030bebcac0c07f29226b471ec8ccc32aaf7cc4b21aebd0e
   requires_dist:
   - brotli==1.1.0
   - certifi==2024.2.2
